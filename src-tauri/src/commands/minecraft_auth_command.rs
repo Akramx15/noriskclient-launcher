@@ -1,7 +1,7 @@
 use crate::commands::oauth_error_html::ERROR_HTML;
 use crate::commands::oauth_success_html::SUCCESS_HTML;
 use crate::error::{AppError, CommandError};
-use crate::minecraft::minecraft_auth::Credentials;
+use crate::minecraft::minecraft_auth::{AuthFlow, Credentials, NoRiskCredentials};
 use crate::state::event_state::{EventPayload, EventType};
 use crate::state::state_manager::State;
 use crate::utils::referral_utils;
@@ -20,6 +20,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     tauri::plugin::Builder::<R>::new("minecraft_auth")
         .invoke_handler(tauri::generate_handler![
             begin_login,
+            add_local_account,
             cancel_login,
             remove_account,
             get_active_account,
@@ -27,6 +28,72 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             get_accounts
         ])
         .build()
+}
+
+fn validate_local_username(username: &str) -> Result<(), AppError> {
+    let valid = (3..=16).contains(&username.len())
+        && username
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+    if valid {
+        Ok(())
+    } else {
+        Err(AppError::AccountError(
+            "Local username must be 3-16 characters and contain only letters, numbers, or underscores."
+                .to_string(),
+        ))
+    }
+}
+
+/// Reproduces Java's UUID.nameUUIDFromBytes("OfflinePlayer:<name>").
+fn local_account_uuid(username: &str) -> Uuid {
+    let digest = md5::compute(format!("OfflinePlayer:{}", username).as_bytes());
+    let mut bytes = digest.0;
+    bytes[6] = (bytes[6] & 0x0f) | 0x30;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(bytes)
+}
+
+#[tauri::command]
+pub async fn add_local_account(username: String) -> Result<Credentials, CommandError> {
+    let username = username.trim().to_string();
+    validate_local_username(&username).map_err(CommandError::from)?;
+
+    let state = State::get().await?;
+    let account_id = local_account_uuid(&username);
+    if state
+        .minecraft_account_manager_v2
+        .get_account_by_id(account_id)
+        .await?
+        .is_some()
+    {
+        return Err(CommandError::from(AppError::AccountError(format!(
+            "Local account '{}' already exists.",
+            username
+        ))));
+    }
+
+    let credentials = Credentials {
+        id: account_id,
+        username,
+        access_token: String::new(),
+        refresh_token: String::new(),
+        expires: Utc::now(),
+        norisk_credentials: NoRiskCredentials {
+            production: None,
+            experimental: None,
+        },
+        active: true,
+        ignore_child_protection_warning: true,
+        auth_flow: Some(AuthFlow::Local),
+        mc_access_token_expires: None,
+    };
+
+    state
+        .minecraft_account_manager_v2
+        .update_or_insert(credentials.clone())
+        .await?;
+    Ok(credentials)
 }
 
 /// Begin the Minecraft login flow
@@ -375,6 +442,12 @@ pub async fn set_active_account(account_id: Uuid) -> Result<(), CommandError> {
 
     tokio::spawn(async move {
         if let Ok(state) = State::get().await {
+            if matches!(
+                state.minecraft_account_manager_v2.get_account_by_id(account_id).await,
+                Ok(Some(account)) if account.is_local()
+            ) {
+                return;
+            }
             match state.active_skin_manager.reconcile(&account_id.to_string()).await {
                 Ok(changed) => {
                     if changed {
@@ -398,4 +471,25 @@ pub async fn get_accounts() -> Result<Vec<Credentials>, CommandError> {
         .get_all_accounts()
         .await?;
     Ok(accounts)
+}
+
+#[cfg(test)]
+mod local_account_tests {
+    use super::{local_account_uuid, validate_local_username};
+
+    #[test]
+    fn generates_minecraft_compatible_offline_uuid() {
+        assert_eq!(
+            local_account_uuid("AzozID").to_string(),
+            "23fbf089-2420-3d9d-88bf-475c8e22f6d7"
+        );
+    }
+
+    #[test]
+    fn validates_local_usernames() {
+        assert!(validate_local_username("AzozID").is_ok());
+        assert!(validate_local_username("ab").is_err());
+        assert!(validate_local_username("invalid-name").is_err());
+        assert!(validate_local_username("name that is long").is_err());
+    }
 }

@@ -9,8 +9,9 @@ import i18n from '../i18n/i18n';
 import { parseErrorMessage } from "../utils/error-utils";
 
 const setMojangTraits = (account: MinecraftAccount | null) => {
-  const uuid = account?.id ?? null;
-  const username = account?.username ?? null;
+  const isLocal = account?.auth_flow === "Local";
+  const uuid = isLocal ? null : account?.id ?? null;
+  const username = isLocal ? null : account?.username ?? null;
   Promise.all([
     flagsmith.setTrait('mojang_uuid', uuid),
     flagsmith.setTrait('mojang_username', username),
@@ -27,9 +28,11 @@ const setMojangTraits = (account: MinecraftAccount | null) => {
     });
 
   // Re-fetch permissions whenever the active account changes (token & uuid differ).
-  refreshPermissions().catch((error) => {
-    console.error("[AuthStore] Error refreshing permissions:", error);
-  });
+  if (!isLocal) {
+    refreshPermissions().catch((error) => {
+      console.error("[AuthStore] Error refreshing permissions:", error);
+    });
+  }
 };
 
 interface MinecraftAuthState {
@@ -40,6 +43,7 @@ interface MinecraftAuthState {
 
   initializeAccounts: () => Promise<void>;
   addAccount: () => Promise<void>;
+  addLocalAccount: (username: string) => Promise<void>;
   removeAccount: (accountId: string) => Promise<void>;
   setActiveAccount: (accountId: string) => Promise<void>;
 }
@@ -191,6 +195,32 @@ export const useMinecraftAuthStore = create<MinecraftAuthState>((set, get) => ({
         console.log("Account add cancelled by user.");
         set({ isLoading: false, error: i18n.t('auth.errors.login_cancelled') });
       }
+    }
+  },
+
+  addLocalAccount: async (username: string) => {
+    try {
+      set({ isLoading: true, error: null });
+      const newAccount = await MinecraftAuthService.addLocalAccount(username);
+      const accounts = await MinecraftAuthService.getAccounts();
+      const activeAccount = await MinecraftAuthService.getActiveAccount();
+      set({
+        accounts: accounts.map((account) => ({
+          ...account,
+          active: account.id === activeAccount?.id,
+        })),
+        activeAccount,
+        isLoading: false,
+      });
+      setMojangTraits(activeAccount);
+      toast.success(i18n.t('auth.success.local_account_added', { username: newAccount.username }));
+    } catch (error) {
+      const errorMessage = parseErrorMessage(error);
+      set({
+        error: i18n.t('auth.errors.add_local_account', { error: errorMessage }),
+        isLoading: false,
+      });
+      throw error;
     }
   },
 
