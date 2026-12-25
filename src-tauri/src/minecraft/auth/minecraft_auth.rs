@@ -59,6 +59,8 @@ pub enum AuthFlow {
     Sisu,
     /// Direct OAuth flow (browser-based login, AuthMe style)
     Direct,
+    /// Local/offline account. It has no Microsoft or NoRisk credentials.
+    Local,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -82,6 +84,12 @@ pub struct Credentials {
     pub mc_access_token_expires: Option<DateTime<Utc>>,
     #[serde(default)]
     pub twitch_token: Option<TwitchToken>,
+}
+
+impl Credentials {
+    pub fn is_local(&self) -> bool {
+        self.auth_flow == Some(AuthFlow::Local)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -907,6 +915,10 @@ impl MinecraftAuthStore {
         // Use the stored auth_flow to determine which refresh method to use
         // For backwards compatibility, None defaults to trying Direct first, then SISU
         match creds.auth_flow {
+            Some(AuthFlow::Local) => {
+                info!("[Token Refresh] Local account does not require token refresh");
+                Ok(None)
+            }
             Some(AuthFlow::Direct) => {
                 info!("[Token Refresh] Using Direct OAuth flow");
                 self.refresh_token_direct(creds, cred_id, profile_name).await
@@ -1197,6 +1209,14 @@ impl MinecraftAuthStore {
         creds: &Credentials,
         experimental_mode: bool,
     ) -> Result<Option<Credentials>> {
+        if creds.is_local() {
+            info!(
+                "[Token Check] Skipping remote token checks for local account: {}",
+                creds.username
+            );
+            return Ok(None);
+        }
+
         trace!(
             "[Token Check] Starting token validation check for user: {}",
             creds.username

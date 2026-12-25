@@ -276,7 +276,7 @@ pub async fn launch_profile(
     let credentials = resolve_credentials_for_profile(&state, &profile, is_experimental).await?;
 
     // Fallback: Try to report pending referral code before launch (in case login report failed)
-    if let Some(ref creds) = credentials {
+    if let Some(ref creds) = credentials.as_ref().filter(|creds| !creds.is_local()) {
         if let Err(e) = referral_utils::report_referral_after_login(creds.id).await {
             log::debug!("[Command] Referral report before launch failed (may already be reported): {}", e);
         }

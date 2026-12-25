@@ -9,7 +9,10 @@ import { useLauncherThemeStore } from "./launcher-theme-store";
 import i18n from '../i18n/i18n';
 import { parseErrorMessage } from "../utils/error-utils";
 
-const refreshAccountData = () => {
+const refreshAccountData = (account?: MinecraftAccount | null) => {
+  if (account?.auth_flow === "Local") {
+    return;
+  }
   refreshPermissions().catch((error) => {
     console.error("[AuthStore] Error refreshing permissions:", error);
   });
@@ -25,6 +28,7 @@ interface MinecraftAuthState {
 
   initializeAccounts: () => Promise<void>;
   addAccount: () => Promise<boolean>;
+  addLocalAccount: (username: string) => Promise<void>;
   removeAccount: (accountId: string) => Promise<void>;
   setActiveAccount: (accountId: string) => Promise<void>;
   moveAccount: (accountId: string, toIndex: number) => Promise<void>;
@@ -73,7 +77,7 @@ export const useMinecraftAuthStore = create<MinecraftAuthState>((set, get) => ({
         activeAccount,
         isLoading: false,
       });
-      refreshAccountData();
+      refreshAccountData(activeAccount);
     } catch (error) {
       console.error("Failed to initialize accounts:", error);
       set({
@@ -112,7 +116,7 @@ export const useMinecraftAuthStore = create<MinecraftAuthState>((set, get) => ({
       const accounts = await MinecraftAuthService.getAccounts();
       const activeAccount = await MinecraftAuthService.getActiveAccount();
 
-      refreshAccountData();
+      refreshAccountData(activeAccount);
 
       // Return a payload with all data needed for the success toast and the final state update
       return { newAccount, accounts, activeAccount };
@@ -193,6 +197,32 @@ export const useMinecraftAuthStore = create<MinecraftAuthState>((set, get) => ({
     }
   },
 
+  addLocalAccount: async (username: string) => {
+    try {
+      set({ isLoading: true, error: null });
+      const newAccount = await MinecraftAuthService.addLocalAccount(username);
+      const accounts = await MinecraftAuthService.getAccounts();
+      const activeAccount = await MinecraftAuthService.getActiveAccount();
+      set({
+        accounts: accounts.map((account) => ({
+          ...account,
+          active: account.id === activeAccount?.id,
+        })),
+        activeAccount,
+        isLoading: false,
+      });
+      refreshAccountData(activeAccount);
+      toast.success(i18n.t('auth.success.local_account_added', { username: newAccount.username }));
+    } catch (error) {
+      const errorMessage = parseErrorMessage(error);
+      set({
+        error: i18n.t('auth.errors.add_local_account', { error: errorMessage }),
+        isLoading: false,
+      });
+      throw error;
+    }
+  },
+
   removeAccount: async (accountId: string) => {
     try {
       set({ isLoading: true, error: null });
@@ -214,7 +244,7 @@ export const useMinecraftAuthStore = create<MinecraftAuthState>((set, get) => ({
         isLoading: false,
       });
       if (wasActive) {
-        refreshAccountData();
+        refreshAccountData(activeAccount);
       }
     } catch (error) {
       console.error("Failed to remove account:", error);
@@ -245,7 +275,7 @@ export const useMinecraftAuthStore = create<MinecraftAuthState>((set, get) => ({
         activeAccount,
         isLoading: false,
       });
-      refreshAccountData();
+      refreshAccountData(activeAccount);
     } catch (error) {
       console.error("Failed to set active account:", error);
       const errorMsg = error instanceof Error ? error.message : String((error as any).message ?? error);
@@ -266,7 +296,7 @@ export const useMinecraftAuthStore = create<MinecraftAuthState>((set, get) => ({
             isLoading: false,
             error: null,
           });
-          refreshAccountData();
+          refreshAccountData(activeAccount);
         } catch (removeErr) {
           console.error("Failed to remove expired account:", removeErr);
           set({ accounts: previousAccounts, activeAccount: previousAccount, isLoading: false });

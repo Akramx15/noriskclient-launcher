@@ -14,6 +14,9 @@ import { useTranslation } from "react-i18next";
 import { gsap } from "gsap";
 import { PlayerHead } from "../common/PlayerHead";
 import { useAddMinecraftAccount } from "../../hooks/useAddMinecraftAccount";
+import { useGlobalModal } from "../../hooks/useGlobalModal";
+import { SearchStyleInput } from "../ui/Input";
+import { parseErrorMessage } from "../../utils/error-utils";
 
 interface MinecraftAccountManagerProps {
   onClose: () => void;
@@ -28,12 +31,27 @@ export function MinecraftAccountManager({
     accounts,
     isLoading,
     error,
+    addLocalAccount,
     removeAccount,
     setActiveAccount,
     moveAccount,
   } = useMinecraftAuthStore();
   const { t } = useTranslation();
   const { startLogin: handleAddAccount } = useAddMinecraftAccount();
+  const { showModal, hideModal } = useGlobalModal();
+
+  const handleAddLocalAccount = () => {
+    showModal(
+      "local-account-modal",
+      <LocalAccountModal
+        onSubmit={async (username) => {
+          await addLocalAccount(username);
+          hideModal("local-account-modal");
+        }}
+        onCancel={() => hideModal("local-account-modal")}
+      />,
+    );
+  };
 
   const handleSetActive = async (accountId: string) => {
     try {
@@ -118,21 +136,33 @@ export function MinecraftAccountManager({
         <DropdownDivider />
 
         <DropdownFooter>
-          <Button
-            variant="default"
-            onClick={handleAddAccount}
-            disabled={isLoading}
-            icon={
-              <Icon
-                icon={isLoading ? "svg-spinners:ring-resize" : "solar:add-circle-bold"}
-                className="w-3 h-3"
-              />
-            }
-            size="sm"
-            className="w-full"
-          >
-            {isLoading ? t('auth.processing') : t('auth.addAccount')}
-          </Button>
+          <div className="flex w-full gap-2">
+            <Button
+              variant="default"
+              onClick={handleAddAccount}
+              disabled={isLoading}
+              icon={
+                <Icon
+                  icon={isLoading ? "svg-spinners:ring-resize" : "solar:add-circle-bold"}
+                  className="w-3 h-3"
+                />
+              }
+              size="sm"
+              className="flex-1"
+            >
+              {isLoading ? t('auth.processing') : t('auth.addAccount')}
+            </Button>
+            <Button
+              variant="default"
+              onClick={handleAddLocalAccount}
+              disabled={isLoading}
+              icon={<Icon icon="solar:monitor-bold" className="w-3 h-3" />}
+              size="sm"
+              className="flex-1"
+            >
+              {t('auth.addLocalAccount')}
+            </Button>
+          </div>
         </DropdownFooter>
       </div>
     );
@@ -187,6 +217,15 @@ export function MinecraftAccountManager({
           </div>
 
           <div className="flex justify-end gap-3">
+            <Button
+              variant="default"
+              onClick={handleAddLocalAccount}
+              disabled={isLoading}
+              icon={<Icon icon="solar:monitor-bold" className="w-5 h-5" />}
+              size="lg"
+            >
+              {t('auth.addLocalAccount')}
+            </Button>
             <Button
               variant="success"
               onClick={handleAddAccount}
@@ -334,6 +373,11 @@ function AccountItem({
             >
               {account.minecraft_username || account.username}
             </h4>
+            {account.auth_flow === "Local" && (
+              <span className="ml-2 shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[0.6rem] text-amber-200">
+                {t('auth.localAccount')}
+              </span>
+            )}
             {isActivating && (
               <Icon
                 icon="svg-spinners:ring-resize"
@@ -389,5 +433,64 @@ function AccountItem({
         </div>
       </div>
     </Reorder.Item>
+  );
+}
+
+interface LocalAccountModalProps {
+  onSubmit: (username: string) => Promise<void>;
+  onCancel: () => void;
+}
+
+function LocalAccountModal({ onSubmit, onCancel }: LocalAccountModalProps) {
+  const { t } = useTranslation();
+  const [username, setUsername] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const isValid = /^[A-Za-z0-9_]{3,16}$/.test(username);
+
+  const submit = async () => {
+    if (!isValid || isSubmitting) return;
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      await onSubmit(username);
+    } catch (submitError) {
+      setError(parseErrorMessage(submitError));
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal title={t('auth.localAccountTitle')} onClose={onCancel} width="md">
+      <form
+        className="space-y-5 p-6"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        <p className="text-sm text-white/70 font-minecraft">
+          {t('auth.localAccountDescription')}
+        </p>
+        <SearchStyleInput
+          autoFocus
+          value={username}
+          onChange={(event) => setUsername(event.target.value)}
+          placeholder={t('auth.localUsernamePlaceholder')}
+          aria-label={t('auth.localUsername')}
+          icon="solar:user-bold"
+          error={error ?? undefined}
+          maxLength={16}
+        />
+        <div className="flex justify-end gap-3">
+          <Button variant="default" type="button" onClick={onCancel} disabled={isSubmitting}>
+            {t('common.cancel')}
+          </Button>
+          <Button variant="success" type="submit" disabled={!isValid || isSubmitting}>
+            {isSubmitting ? t('auth.processing') : t('auth.addLocalAccount')}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }
